@@ -1,0 +1,27 @@
+@PACKAGE_INIT@
+
+include(CMakeFindDependencyMacro)
+
+# Vulkan is a real external dependency of the Windows build and has to be re-found by the
+# consumer; the Apple frameworks are recorded in the exported target directly.
+if(WIN32)
+    find_dependency(Vulkan)
+endif()
+
+# GLFW and ImGui are built alongside dmrender in a source build for convenience, but an installed
+# consumer supplies its own — the exported target names them, so they must exist by the time this
+# package is used. Reported here rather than at link time, where the error is a wall of unresolved
+# symbols instead of a sentence.
+foreach(_dep glfw imgui)
+    if(NOT TARGET ${_dep})
+        message(FATAL_ERROR
+                "dmrender requires a target named '${_dep}'.\n"
+                "Its public API takes a GLFWwindow* and it shares an ImGui context with the "
+                "consumer, so both must be the same build. Add them before find_package(dmrender), "
+                "or consume dmrender via add_subdirectory/FetchContent so it can build them.")
+    endif()
+endforeach()
+
+include("${CMAKE_CURRENT_LIST_DIR}/dmrenderTargets.cmake")
+
+check_required_components(dmrender)
