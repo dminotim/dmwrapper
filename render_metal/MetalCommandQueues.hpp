@@ -53,6 +53,19 @@ namespace dmrender {
          */
         void abandonFrame();
 
+        /**
+         * @brief Blocks until the GPU has finished every frame submitted to this queue.
+         *
+         * Metal has no vkDeviceWaitIdle, but the in-flight semaphore already carries the
+         * information: reclaiming every permit means every committed frame has run its completion
+         * handler. The permits are then returned, so the queue stays usable afterwards.
+         *
+         * Needed before destroying anything a frame in flight still refers to — the swapchain's
+         * layer above all, since every presented drawable comes from it. Bounded by a timeout so a
+         * frame that was opened and never committed cannot hang shutdown.
+         */
+        void waitIdle();
+
         /// @brief Index of the frame slot currently being recorded, in [0, kFramesInFlight).
         uint32_t currentFrameSlot() const;
 

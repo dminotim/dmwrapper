@@ -44,21 +44,18 @@ namespace dmrender
     }
 
     MetalCommandQueues::~MetalCommandQueues() {
-        // Release the Metal command queue object that this class owns.
+        // Before the queue object goes: nothing may still be running that could touch it.
+        waitIdle();
+
         if (m_data->m_commandQueue) {
             [m_data->m_commandQueue release];
             m_data->m_commandQueue = nullptr;
         }
         if (m_data->m_inFlight) {
-            // Reclaiming every permit proves the GPU has finished every frame this queue
-            // submitted, so no completion handler can still be about to signal a semaphore that
-            // is being destroyed. The timeout keeps a frame that was opened and never committed —
-            // an acquire that failed, an exception during recording — from hanging shutdown; the
-            // permit it holds is never coming back.
-            const dispatch_time_t deadline = dispatch_time(DISPATCH_TIME_NOW, 2LL * NSEC_PER_SEC);
-            for (uint32_t i = 0; i < kFramesInFlight; ++i) {
-                dispatch_semaphore_wait(m_data->m_inFlight, deadline);
-            }
+            // Safe even if waitIdle() timed out with a handler still pending: the completion
+            // block captured the semaphore by value and a block copy retains it, so the object
+            // outlives this release for exactly as long as the handler needs it.
+            //
             // dispatch_release rather than -release: it is correct whether or not dispatch
             // objects are Objective-C objects on the target, which -release is not.
             dispatch_release(m_data->m_inFlight);
@@ -106,6 +103,24 @@ namespace dmrender
             device->setCurrentFrameSlot(m_data->m_currentFrameSlot);
         }
         return true;
+    }
+
+    void MetalCommandQueues::waitIdle() {
+        if (!m_data->m_inFlight) return;
+
+        // A permit only comes back from a completion handler, so holding all of them at once means
+        // nothing is in flight. The timeout covers the one case where that never happens: a frame
+        // opened by acquireNextImage() whose command buffer was never committed.
+        const dispatch_time_t deadline = dispatch_time(DISPATCH_TIME_NOW, 2LL * NSEC_PER_SEC);
+        uint32_t reclaimed = 0;
+        for (uint32_t i = 0; i < kFramesInFlight; ++i) {
+            if (dispatch_semaphore_wait(m_data->m_inFlight, deadline) == 0) ++reclaimed;
+        }
+        // Handed straight back: the queue outlives individual swapchains, and one that has been
+        // waited on must still be able to start a frame.
+        for (uint32_t i = 0; i < reclaimed; ++i) {
+            dispatch_semaphore_signal(m_data->m_inFlight);
+        }
     }
 
     void MetalCommandQueues::abandonFrame() {
